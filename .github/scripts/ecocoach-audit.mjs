@@ -247,7 +247,8 @@ try {
         await route.continue();
       });
 
-      const queue = [new URL(page.url()).pathname, "/"];
+      const initialPath = new URL(page.url()).pathname;
+      const queue = [initialPath, "/"];
       const visited = new Set();
       const report = [];
       const maxPages = 30;
@@ -258,8 +259,12 @@ try {
         visited.add(path);
 
         try {
-          await page.goto(origin + path, { waitUntil: "domcontentloaded", timeout: 25000 });
-          await page.waitForTimeout(500);
+          // Inspect the authenticated document already in memory on the first pass.
+          // Only navigate when moving to a different allow-listed internal route.
+          if (new URL(page.url()).pathname !== path) {
+            await page.goto(origin + path, { waitUntil: "domcontentloaded", timeout: 25000 });
+          }
+          await page.waitForTimeout(3500);
 
           if (/\/login(?:$|[?#])/i.test(page.url())) {
             visited.delete(path);
@@ -276,7 +281,9 @@ try {
             visibleDisabledFields: pageReport.visibleDisabledFields,
             tableCount: pageReport.tableCount,
             selectCount: pageReport.selectCount,
-            formCount: pageReport.formCount
+            formCount: pageReport.formCount,
+            visibleLinkCount: pageReport.links.length,
+            bodyTextLength: await page.locator("body").innerText().then(value => value.length).catch(() => 0)
           });
 
           for (const nextPath of pageReport.links) {
