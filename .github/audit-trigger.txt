@@ -1,1 +1,0 @@
-One-time read-only audit trigger with mobile rendering and selective read-query allowance.
