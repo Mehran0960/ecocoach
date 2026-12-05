@@ -225,13 +225,25 @@ try {
       console.log("AUDIT_STATUS=login_not_completed");
       console.log("NOTE=The site may require additional verification or the credentials may need attention. No bypass was attempted.");
     } else {
-      // After authentication, block every state-changing HTTP method.
+      // After authentication, block explicit trade, transfer, and withdrawal requests.
+      // Other POST requests may be read-only data queries used by the dashboard.
+      let mutationRequestsBlocked = 0;
       await context.route("**/*", async route => {
-        const method = route.request().method().toUpperCase();
-        if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+        const request = route.request();
+        const method = request.method().toUpperCase();
+        const pathname = new URL(request.url()).pathname.toLowerCase();
+        const body = (request.postData() || "").toLowerCase().slice(0, 4000);
+
+        const mutationPath = /\/(?:buy|sell|purchase|withdraw|withdrawal|deposit|transfer|payment|checkout|cancel|execute)(?:\/|$)|\/orders?\/(?:create|submit|place|cancel|execute)(?:\/|$)|\/trade\/(?:create|submit|execute)(?:\/|$)/i;
+        const mutationBody = /\bmutation\b|(?:create|place|submit|cancel|execute)(?:order|trade)|\b(buy|sell|withdraw|deposit|transfer|purchase)\b/i;
+
+        if (["PUT", "PATCH", "DELETE"].includes(method) ||
+            (method === "POST" && (mutationPath.test(pathname) || mutationBody.test(body)))) {
+          mutationRequestsBlocked += 1;
           await route.abort();
           return;
         }
+
         await route.continue();
       });
 
@@ -279,7 +291,8 @@ try {
       console.log(JSON.stringify({
         pagesVisited: visited.size,
         pages: report,
-        stateChangingRequestsBlockedAfterLogin: true,
+        explicitMutationRequestsBlocked: true,
+        blockedMutationRequestCount: mutationRequestsBlocked,
         tradeButtonsClicked: false,
         ordersPlaced: false,
         depositsOrWithdrawalsRequested: false,
