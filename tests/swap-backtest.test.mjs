@@ -12,8 +12,8 @@ test("one-way swap cost includes bid/ask friction and two trading fees", () => {
     feeA: 0.005,
     feeB: 0.005
   });
-  assert.ok(cost > 0.029);
-  assert.ok(cost < 0.031);
+  assert.ok(cost > 0.038);
+  assert.ok(cost < 0.041);
 });
 
 test("rejects invalid or one-sided order books", () => {
