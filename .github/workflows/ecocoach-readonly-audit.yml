@@ -23,6 +23,9 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Validate audit script syntax
+        run: node --check .github/scripts/ecocoach-audit.mjs
+
       - name: Install Playwright
         run: |
           npm init -y
