@@ -2,6 +2,12 @@ name: EcoCoach read-only audit
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/ecocoach-readonly-audit.yml'
+      - '.github/scripts/ecocoach-audit.mjs'
 
 permissions:
   contents: read
