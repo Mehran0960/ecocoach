@@ -25,7 +25,7 @@ const redact = (value) => String(value ?? "")
   .trim()
   .slice(0, 70);
 
-const safePathForReport = (path) => String(path).replace(/\\d{3,}/g, "[id]");
+const safePathForReport = (path) => String(path).replace(/\d{3,}/g, "[id]");
 const isUsefulLabel = (value) => /کیف پول|موجودی|سفارش|معاملات|تاریخچه|دارایی|بازار|پروفایل|حساب|خرید|فروش|قیمت|کارمزد|wallet|balance|order|trade|history|asset|market|profile|account|buy|sell|price|fee/i.test(String(value));
 const unique = (items) => [...new Set(items.map(redact).filter((value) => value && isUsefulLabel(value)))].slice(0, 35);
 
@@ -82,7 +82,7 @@ async function inspectCurrentPage(path) {
   );
 
   return {
-    path,
+    path: safePathForReport(path),
     headings: unique(headings),
     controls: unique(controls),
     labels: unique(labels),
