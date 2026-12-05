@@ -165,6 +165,24 @@ try {
   const usernameField = page.locator('input:visible:not([type="password"])').first();
 
   if (!(await passwordField.count()) || !(await usernameField.count())) {
+    const currentUrl = new URL(page.url());
+    const diagnostics = await page.locator("input").evaluateAll(elements => elements.map(element => ({
+      type: element.getAttribute("type") || "text",
+      placeholderPresent: Boolean(element.getAttribute("placeholder")),
+      ariaLabelPresent: Boolean(element.getAttribute("aria-label")),
+      autocomplete: element.getAttribute("autocomplete") || "",
+      disabled: Boolean(element.disabled)
+    })));
+    const title = await page.title().catch(() => "");
+    const titleClass = /cloudflare|challenge|security|verify|captcha/i.test(title) ? "security_challenge" :
+      /error|blocked|denied/i.test(title) ? "blocked_or_error" :
+      /eco.?coach/i.test(title) ? "ecocoach_page" : "other_page";
+    console.log("LOGIN_FORM_DIAGNOSTICS=" + JSON.stringify({
+      path: currentUrl.pathname,
+      titleClass,
+      inputs: diagnostics.slice(0, 12),
+      hasConfirmLabel: (await page.getByText("تایید", { exact: true }).count()) > 0
+    }));
     console.log("AUDIT_STATUS=expected_login_form_not_found");
     process.exitCode = 1;
   } else {
