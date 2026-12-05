@@ -1,5 +1,6 @@
 import { chromium } from "playwright";
 
+// Read-only EcoCoach audit; execution begins automatically on approved main-branch updates.
 const origin = "https://app.ecocoach.net";
 const username = process.env.USERNAME;
 const password = process.env.PASSWORD;
