@@ -217,6 +217,7 @@ try {
   });
 
   let loginSubmissionAllowed = true;
+  let loginPayload = null;
   let accessToken = null;
   let loginResponseMeta = null;
   let loginPayloadKeys = [];
@@ -241,25 +242,15 @@ try {
 
     if (exactLogin) {
       try {
-        const payload = request.postDataJSON();
-        loginPayloadKeys = payload && typeof payload === "object" ? Object.keys(payload).slice(0, 20) : [];
+        // Capture the exact form payload in memory. The browser request is aborted;
+        // the same official login endpoint is called once from Node after the click.
+        loginPayload = request.postDataJSON();
+        loginPayloadKeys = loginPayload && typeof loginPayload === "object"
+          ? Object.keys(loginPayload).slice(0, 20)
+          : [];
       } catch {}
-      try {
-        // Fetch the official password-login response once so the access token can be
-        // used in memory for GET/OPTIONS requests only. Never print or persist the token.
-        const upstream = await route.fetch();
-        loginResponseMeta = { status: upstream.status(), keys: [] };
-        try {
-          const data = await upstream.json();
-          loginResponseMeta.keys = data && typeof data === "object" ? Object.keys(data).slice(0, 20) : [];
-          if (upstream.status() === 200 && typeof data.access_token === "string") {
-            accessToken = data.access_token;
-          }
-        } catch {}
-        await route.fulfill({ response: upstream });
-      } catch {
-        await route.abort();
-      }
+      loginSubmissionAllowed = false;
+      await route.abort();
       return;
     }
 
@@ -333,8 +324,32 @@ try {
     await usernameField.fill(username);
     await passwordField.fill(password);
     await page.getByText("تایید", { exact: true }).first().click();
+    await page.waitForTimeout(1200);
     loginSubmissionAllowed = false;
-    await page.waitForTimeout(1500);
+
+    if (loginPayload) {
+      try {
+        const loginResponse = await fetch(`${apiBase}/auth/login-password/`, {
+          method: "POST",
+          headers: { "Accept": "application/json", "Content-Type": "application/json" },
+          body: JSON.stringify(loginPayload),
+          redirect: "error"
+        });
+        let loginData = null;
+        try { loginData = await loginResponse.json(); } catch {}
+        loginResponseMeta = {
+          status: loginResponse.status,
+          keys: loginData && typeof loginData === "object" ? Object.keys(loginData).slice(0, 20) : []
+        };
+        if (loginResponse.status === 200 && typeof loginData?.access_token === "string") {
+          accessToken = loginData.access_token;
+        }
+      } catch {
+        loginResponseMeta = { status: "request_failed", keys: [] };
+      }
+    }
+    // Drop the credential-bearing payload as soon as the authenticated token is obtained.
+    loginPayload = null;
 
     if (!accessToken) {
       console.log("AUDIT_STATUS=login_token_not_received");
