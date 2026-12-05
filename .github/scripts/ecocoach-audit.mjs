@@ -25,7 +25,9 @@ const redact = (value) => String(value ?? "")
   .trim()
   .slice(0, 70);
 
-const unique = (items) => [...new Set(items.map(redact).filter(Boolean))].slice(0, 35);
+const safePathForReport = (path) => String(path).replace(/\\d{3,}/g, "[id]");
+const isUsefulLabel = (value) => /کیف پول|موجودی|سفارش|معاملات|تاریخچه|دارایی|بازار|پروفایل|حساب|خرید|فروش|قیمت|کارمزد|wallet|balance|order|trade|history|asset|market|profile|account|buy|sell|price|fee/i.test(String(value));
+const unique = (items) => [...new Set(items.map(redact).filter((value) => value && isUsefulLabel(value)))].slice(0, 35);
 
 const isSafeReadOnlyPath = (path) => {
   if (!path || !path.startsWith("/") || path.startsWith("//")) return false;
@@ -91,7 +93,7 @@ async function inspectCurrentPage(path) {
       ariaLabel: redact(f.ariaLabel),
       disabled: f.disabled
     })),
-    links: links.slice(0, 40)
+    links: links.slice(0, 40).map((link) => ({ path: safePathForReport(link.path) }))
   };
 }
 
