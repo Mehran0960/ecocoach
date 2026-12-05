@@ -153,7 +153,11 @@ try {
   context = await browser.newContext({
     locale: "fa-IR",
     timezoneId: "Asia/Tehran",
-    viewport: { width: 1365, height: 900 }
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 1,
+    isMobile: true,
+    hasTouch: true,
+    userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
   });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
@@ -163,9 +167,9 @@ try {
   page.on("pageerror", () => {});
   page.on("requestfailed", () => {});
 
-  await page.goto(origin + "/login", { waitUntil: "domcontentloaded", timeout: 45000 });
-  // Allow the client-rendered login form to hydrate before inspecting it.
-  await page.waitForTimeout(6000);
+  const initialResponse = await page.goto(origin + "/login", { waitUntil: "domcontentloaded", timeout: 45000 });
+  // EcoCoach hydrates its React Native web form after the initial HTML response.
+  await page.waitForTimeout(8000);
   await page.locator('input[type="password"]').first()
     .waitFor({ state: "visible", timeout: 12000 }).catch(() => {});
 
@@ -182,12 +186,25 @@ try {
       disabled: Boolean(element.disabled)
     })));
     const title = await page.title().catch(() => "");
+    const bodyText = await page.locator("body").innerText().catch(() => "");
     const titleClass = /cloudflare|challenge|security|verify|captcha/i.test(title) ? "security_challenge" :
       /error|blocked|denied/i.test(title) ? "blocked_or_error" :
       /eco.?coach/i.test(title) ? "ecocoach_page" : "other_page";
+    const bodySignals = {
+      hasEcoCoachText: /Eco.?Coach|اکوکوچ/i.test(bodyText),
+      hasChallengeText: /challenge|captcha|verify|security check/i.test(bodyText),
+      hasAccessDeniedText: /access denied|forbidden|blocked|دسترسی غیرمجاز/i.test(bodyText),
+      hasJavaScriptPrompt: /enable javascript|javascript is required/i.test(bodyText),
+      hasLoginText: /ورود|login/i.test(bodyText)
+    };
     console.log("LOGIN_FORM_DIAGNOSTICS=" + JSON.stringify({
       path: currentUrl.pathname,
+      responseStatus: initialResponse?.status() ?? null,
+      documentReadyState: await page.evaluate(() => document.readyState),
+      bodyLength: bodyText.length,
       titleClass,
+      bodySignals,
+      scriptsCount: await page.locator("script").count(),
       inputs: diagnostics.slice(0, 12),
       hasConfirmLabel: (await page.getByText("تایید", { exact: true }).count()) > 0
     }));
