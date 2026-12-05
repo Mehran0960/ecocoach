@@ -1,4 +1,5 @@
 import { chromium } from "playwright";
+import { estimateOneWaySwapCost, backtestMeanReversionRotation } from "../../src/swap-backtest.mjs";
 
 const origin = "https://app.ecocoach.net";
 const apiBase = "https://api.ecocoach.net/api";
@@ -173,6 +174,70 @@ async function readOnlyAccountAndMarketAudit(token) {
     }
   }
 
+  const historicalBacktests = [];
+  const historicalData = [];
+  const candidatePairs = [
+    ["BITCOIN", "ETHEREUM"],
+    ["BITCOIN", "BRENT_OIL"],
+    ["ETHEREUM", "BRENT_OIL"]
+  ];
+  const candleCache = new Map();
+
+  for (const asset of [...new Set(candidatePairs.flat())]) {
+    try {
+      const result = await apiGet(`/trading/ohlc/${asset}/?timeframe=1d&count_back=180&quote_currency=TETHER`, token);
+      const rows = Array.isArray(result.data?.results) ? result.data.results : [];
+      candleCache.set(asset, rows);
+      historicalData.push({
+        asset,
+        quoteCurrency: "TETHER",
+        timeframe: "1d",
+        status: result.status,
+        candleCount: rows.length,
+        firstTimestamp: rows.length ? rows[rows.length - 1].timestamp : null,
+        lastTimestamp: rows.length ? rows[0].timestamp : null
+      });
+    } catch {
+      candleCache.set(asset, []);
+      historicalData.push({ asset, quoteCurrency: "TETHER", timeframe: "1d", status: "request_failed", candleCount: 0 });
+    }
+  }
+
+  for (const [assetA, assetB] of candidatePairs) {
+    const bookA = orderBooks.find(item => item.asset === assetA && item.quoteCurrency === "TETHER");
+    const bookB = orderBooks.find(item => item.asset === assetB && item.quoteCurrency === "TETHER");
+    if (bookA?.status !== 200 || bookB?.status !== 200 ||
+        !bookA.bestBid || !bookA.bestAsk || !bookB.bestBid || !bookB.bestAsk) {
+      historicalBacktests.push({ pair: `${assetA}/${assetB}`, status: "no_two_sided_order_book" });
+      continue;
+    }
+
+    try {
+      const swapCost = estimateOneWaySwapCost({
+        assetAOrderBook: bookA,
+        assetBOrderBook: bookB,
+        feeA: 0.005,
+        feeB: 0.005
+      });
+      const result = backtestMeanReversionRotation({
+        candlesA: candleCache.get(assetA) || [],
+        candlesB: candleCache.get(assetB) || [],
+        swapCost,
+        lookback: 20,
+        zThreshold: 1.5
+      });
+      historicalBacktests.push({
+        pair: `${assetA}/${assetB}`,
+        quoteCurrency: "TETHER",
+        costBasis: "current top-of-book spread proxy plus 0.5% fee per leg",
+        historicalSpreadDataAvailable: false,
+        ...result
+      });
+    } catch {
+      historicalBacktests.push({ pair: `${assetA}/${assetB}`, status: "backtest_failed" });
+    }
+  }
+
   const optionSchemas = [];
   for (const path of [
     "/trading/orders/",
@@ -193,7 +258,7 @@ async function readOnlyAccountAndMarketAudit(token) {
     }
   }
 
-  return { accountEndpoints: results, publicPrices, orderBooks, optionSchemas };
+  return { accountEndpoints: results, publicPrices, orderBooks, optionSchemas, historicalData, historicalBacktests };
 }
 
 if (!username || !password) {
