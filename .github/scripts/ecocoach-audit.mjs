@@ -4,166 +4,225 @@ const origin = "https://app.ecocoach.net";
 const username = process.env.USERNAME;
 const password = process.env.PASSWORD;
 
-if (!username || !password) {
-  console.log("AUDIT_STATUS=missing_required_repository_secrets");
-  process.exit(1);
+const allowedRoots = new Set([
+  "dashboard", "home", "wallet", "profile", "account", "portfolio",
+  "assets", "markets", "market", "trading", "history",
+  "transactions", "orders", "settings", "support", "faq"
+]);
+
+const blockedSegments = new Set([
+  "login", "register", "logout", "signout", "forgot-password", "reset-password",
+  "deposit", "withdraw", "withdrawal", "transfer", "payment", "checkout",
+  "confirm", "execute", "submit", "delete", "remove", "cancel",
+  "buy", "sell", "purchase", "create", "new"
+]);
+
+const featurePatterns = [
+  ["wallet", /کیف\s*پول|wallet/i],
+  ["balance", /موجودی|balance/i],
+  ["orders", /سفارش|order/i],
+  ["history", /تاریخچه|history|transaction/i],
+  ["assets", /دارایی|asset|portfolio/i],
+  ["markets", /بازار|market/i],
+  ["profile", /پروفایل|profile|حساب کاربری|account/i],
+  ["buy-control", /خرید|buy/i],
+  ["sell-control", /فروش|sell/i],
+  ["price", /قیمت|price/i],
+  ["fees", /کارمزد|fee/i],
+  ["deposit-control", /واریز|deposit/i],
+  ["withdrawal-control", /برداشت|withdraw/i],
+  ["transfer-control", /انتقال|transfer/i]
+];
+
+function featureTags(values) {
+  // Raw UI text is inspected in memory only. Only fixed category labels leave the runner.
+  const combined = values.join(" ");
+  return featurePatterns
+    .filter(([, pattern]) => pattern.test(combined))
+    .map(([tag]) => tag);
 }
 
-const browser = await chromium.launch({ headless: true });
-const context = await browser.newContext({
-  locale: "fa-IR",
-  timezoneId: "Asia/Tehran",
-});
-const page = await context.newPage();
-page.setDefaultTimeout(15000);
-
-const redact = (value) => String(value ?? "")
-  .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
-  .replace(/\+?[0-9][0-9\s().-]{7,}[0-9]/g, "[phone]")
-  .replace(/\d{3,}/g, "[number]")
-  .replace(/\s+/g, " ")
-  .trim()
-  .slice(0, 70);
-
-const safePathForReport = (path) => String(path).replace(/\d{3,}/g, "[id]");
-const isUsefulLabel = (value) => /کیف پول|موجودی|سفارش|معاملات|تاریخچه|دارایی|بازار|پروفایل|حساب|خرید|فروش|قیمت|کارمزد|wallet|balance|order|trade|history|asset|market|profile|account|buy|sell|price|fee/i.test(String(value));
-const unique = (items) => [...new Set(items.map(redact).filter((value) => value && isUsefulLabel(value)))].slice(0, 35);
-
-const isSafeReadOnlyPath = (path) => {
-  if (!path || !path.startsWith("/") || path.startsWith("//")) return false;
-  if (/logout|signout|delete|withdraw|transfer|checkout|payment|deposit|cancel|confirm|submit|execute/i.test(path)) return false;
+function safePath(pathname) {
+  if (!pathname || !pathname.startsWith("/") || pathname.startsWith("//")) return false;
+  const segments = pathname.split("/").filter(Boolean).map(s => s.toLowerCase());
+  if (segments.length === 0) return true;
+  if (!allowedRoots.has(segments[0])) return false;
+  if (segments.length > 3) return false;
+  if (segments.some(s => blockedSegments.has(s))) return false;
+  // Do not visit or report numeric/user-specific identifiers in route segments.
+  if (segments.some(s => !/^[a-z_-]+$/i.test(s))) return false;
   return true;
-};
+}
 
-async function visibleTexts(selector) {
-  return await page.locator(selector).evaluateAll((els) =>
-    els.filter((el) => {
-      const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
-    }).map((el) => (el.innerText || el.getAttribute("aria-label") || "").trim())
-      .filter(Boolean)
+async function visibleTextValues(page, selector) {
+  return page.locator(selector).evaluateAll(elements => elements
+    .filter(element => {
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    })
+    .map(element => (element.innerText || element.getAttribute("aria-label") || "").trim())
+    .filter(Boolean));
+}
+
+async function collectSafeLinks(page) {
+  const hrefs = await page.locator("a[href]").evaluateAll(elements =>
+    elements.map(element => element.href).filter(Boolean)
   );
-}
+  const paths = new Set();
 
-async function collectLinks() {
-  const values = await page.locator("a[href]").evaluateAll((els) => els.map((el) => ({
-    text: (el.innerText || el.getAttribute("aria-label") || "").trim(),
-    href: el.href
-  })));
-  const found = [];
-  for (const item of values) {
+  for (const href of hrefs) {
     try {
-      const u = new URL(item.href, origin);
-      if (u.origin !== origin) continue;
-      const path = u.pathname;
-      if (!isSafeReadOnlyPath(path)) continue;
-      found.push({ text: redact(item.text), path });
-    } catch {}
+      const url = new URL(href, origin);
+      if (url.origin !== origin) continue;
+      if (safePath(url.pathname)) paths.add(url.pathname);
+    } catch {
+      // Ignore malformed or non-URL link values.
+    }
   }
-  return found.filter((x) => x.path);
+
+  return [...paths];
 }
 
-async function inspectCurrentPage(path) {
-  const headings = await visibleTexts("h1,h2,h3,[role=heading]");
-  const controls = await visibleTexts("button,[role=button],[role=tab],[role=menuitem]");
-  const labels = await visibleTexts("label,th");
-  const links = await collectLinks();
-  const fields = await page.locator("input,textarea,select").evaluateAll((els) =>
-    els.filter((el) => {
-      const r = el.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
-    }).map((el) => ({
-      type: el.getAttribute("type") || el.tagName.toLowerCase(),
-      name: el.getAttribute("name") || "",
-      placeholder: el.getAttribute("placeholder") || "",
-      ariaLabel: el.getAttribute("aria-label") || "",
-      disabled: Boolean(el.disabled)
+async function inspectPage(page, path) {
+  const headings = await visibleTextValues(page, "h1,h2,h3,[role=heading]");
+  const controls = await visibleTextValues(page, "button,[role=button],[role=tab],[role=menuitem]");
+  const labels = await visibleTextValues(page, "label,th");
+
+  const fields = await page.locator("input,textarea,select").evaluateAll(elements =>
+    elements.filter(element => {
+      const rect = element.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    }).map(element => ({
+      type: element.getAttribute("type") || element.tagName.toLowerCase(),
+      hasPlaceholder: Boolean(element.getAttribute("placeholder")),
+      disabled: Boolean(element.disabled)
     }))
   );
 
   return {
     path,
-    headings: unique(headings),
-    controls: unique(controls),
-    labels: unique(labels),
-    fields: fields.slice(0, 25).map((f) => ({
-      type: redact(f.type),
-      name: redact(f.name),
-      placeholder: redact(f.placeholder),
-      ariaLabel: redact(f.ariaLabel),
-      disabled: f.disabled
-    })),
-    links: links.slice(0, 40).map((link) => link.path)
+    features: featureTags([...headings, ...controls, ...labels]),
+    visibleFieldTypes: [...new Set(fields.map(field => field.type))].slice(0, 10),
+    visibleFieldCount: Math.min(fields.length, 30),
+    visibleFieldsWithPlaceholder: fields.filter(field => field.hasPlaceholder).length,
+    visibleDisabledFields: fields.filter(field => field.disabled).length,
+    links: await collectSafeLinks(page)
   };
 }
 
+if (!username || !password) {
+  console.log("AUDIT_STATUS=missing_required_repository_secrets");
+  process.exit(1);
+}
+
+let browser;
+let context;
+
 try {
-  await page.goto(origin + "/login", { waitUntil: "domcontentloaded" });
-  await page.locator('input[type="password"]').first().waitFor({ state: "visible" });
+  browser = await chromium.launch({ headless: true });
+  context = await browser.newContext({
+    locale: "fa-IR",
+    timezoneId: "Asia/Tehran",
+    viewport: { width: 1365, height: 900 }
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(15000);
 
-  const userInput = page.locator('input:visible:not([type="password"])').first();
-  const passInput = page.locator('input[type="password"]:visible').first();
+  // Suppress browser diagnostics so page content or request details cannot leak to public logs.
+  page.on("console", () => {});
+  page.on("pageerror", () => {});
+  page.on("requestfailed", () => {});
 
-  await userInput.fill(username);
-  await passInput.fill(password);
+  await page.goto(origin + "/login", { waitUntil: "domcontentloaded", timeout: 45000 });
 
-  // The only form submission in this script is the user's explicit login.
-  // No trading, transfer, deposit, withdrawal, cancellation, or settings action is performed.
-  const confirm = page.getByText("تایید", { exact: true }).first();
-  await confirm.click();
-  await page.waitForTimeout(7000);
+  const passwordField = page.locator('input[type="password"]:visible').first();
+  const usernameField = page.locator('input:visible:not([type="password"])').first();
 
-  const stillOnLogin = /\/login(?:$|[?#])/.test(page.url()) ||
-    (await page.locator('input[type="password"]:visible').count()) > 0;
-
-  if (stillOnLogin) {
-    console.log("AUDIT_STATUS=login_not_completed");
-    console.log("NOTE=The site may require an additional verification step or the credentials may need attention. No further action was attempted.");
-    process.exitCode = 0;
+  if (!(await passwordField.count()) || !(await usernameField.count())) {
+    console.log("AUDIT_STATUS=expected_login_form_not_found");
+    process.exitCode = 1;
   } else {
-    console.log("AUDIT_STATUS=authenticated_session_detected");
-    const queue = [new URL(page.url()).pathname];
-    const visited = new Set();
-    const report = [];
+    await usernameField.fill(username);
+    await passwordField.fill(password);
 
-    while (queue.length && visited.size < 25) {
-      const path = queue.shift();
-      if (visited.has(path) || !isSafeReadOnlyPath(path)) continue;
-      visited.add(path);
+    // This is the only click: submitting the EcoCoach login form.
+    await page.getByText("تایید", { exact: true }).first().click();
+    await page.waitForTimeout(7000);
 
-      try {
-        if (new URL(page.url()).pathname !== path) {
-          await page.goto(origin + path, { waitUntil: "domcontentloaded" });
-          await page.waitForTimeout(1200);
+    const stillOnLogin = /\/login(?:$|[?#])/i.test(page.url()) ||
+      (await page.locator('input[type="password"]:visible').count()) > 0;
+
+    if (stillOnLogin) {
+      console.log("AUDIT_STATUS=login_not_completed");
+      console.log("NOTE=The site may require additional verification or the credentials may need attention. No bypass was attempted.");
+    } else {
+      // After authentication, block every state-changing HTTP method.
+      await context.route("**/*", async route => {
+        const method = route.request().method().toUpperCase();
+        if (!["GET", "HEAD", "OPTIONS"].includes(method)) {
+          await route.abort();
+          return;
         }
-        const item = await inspectCurrentPage(path);
-        report.push(item);
-        for (const link of item.links) {
-          if (!visited.has(link.path) && !queue.includes(link.path)) queue.push(link.path);
+        await route.continue();
+      });
+
+      const queue = [new URL(page.url()).pathname, "/"];
+      const visited = new Set();
+      const report = [];
+      const maxPages = 30;
+
+      while (queue.length && visited.size < maxPages) {
+        const path = queue.shift();
+        if (visited.has(path) || !safePath(path)) continue;
+        visited.add(path);
+
+        try {
+          await page.goto(origin + path, { waitUntil: "domcontentloaded", timeout: 25000 });
+          await page.waitForTimeout(500);
+
+          if (/\/login(?:$|[?#])/i.test(page.url())) {
+            visited.delete(path);
+            break;
+          }
+
+          const pageReport = await inspectPage(page, path);
+          report.push({
+            path: pageReport.path,
+            features: pageReport.features,
+            visibleFieldTypes: pageReport.visibleFieldTypes,
+            visibleFieldCount: pageReport.visibleFieldCount,
+            visibleFieldsWithPlaceholder: pageReport.visibleFieldsWithPlaceholder,
+            visibleDisabledFields: pageReport.visibleDisabledFields
+          });
+
+          for (const nextPath of pageReport.links) {
+            if (!visited.has(nextPath) && !queue.includes(nextPath)) queue.push(nextPath);
+          }
+        } catch {
+          report.push({ path, inspection: "page_unavailable_or_navigation_failed" });
         }
-      } catch {
-        report.push({ path, inspection: "page_unavailable_or_navigation_failed" });
       }
-    }
 
-    console.log("READ_ONLY_AUDIT_REPORT_BEGIN");
-    const safeReport = report.map((item) => ({
-      ...item,
-      path: safePathForReport(item.path),
-      links: (item.links || []).map(safePathForReport)
-    }));
-    console.log(JSON.stringify({
-      pagesInspected: safeReport.length,
-      pages: safeReport
-    }, null, 2));
-    console.log("READ_ONLY_AUDIT_REPORT_END");
-    console.log("PRIVACY=No balances, account identifiers, transaction amounts, input values, cookies, tokens, screenshots, or credentials were collected or printed.");
+      console.log("AUDIT_STATUS=read_only_inspection_completed");
+      console.log(JSON.stringify({
+        pagesVisited: visited.size,
+        pages: report,
+        stateChangingRequestsBlockedAfterLogin: true,
+        tradeButtonsClicked: false,
+        ordersPlaced: false,
+        depositsOrWithdrawalsRequested: false,
+        screenshotsOrArtifactsSaved: false,
+        balancesOrTransactionAmountsCollected: false,
+        accountIdentifiersOrRawPageTextLogged: false,
+        credentialValuesLogged: false
+      }, null, 2));
+    }
   }
 } catch {
   console.log("AUDIT_STATUS=inspection_failed");
-  console.log("NOTE=The browser could not complete the login or page inspection. Sensitive exception details were intentionally suppressed.");
+  console.log("NOTE=The browser could not complete the read-only inspection. Sensitive exception details were intentionally suppressed.");
   process.exitCode = 1;
 } finally {
-  await context.close();
-  await browser.close();
+  if (context) await context.close().catch(() => {});
+  if (browser) await browser.close().catch(() => {});
 }
