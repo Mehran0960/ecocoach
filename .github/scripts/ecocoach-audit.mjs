@@ -244,7 +244,22 @@ try {
         const payload = request.postDataJSON();
         loginPayloadKeys = payload && typeof payload === "object" ? Object.keys(payload).slice(0, 20) : [];
       } catch {}
-      await route.continue();
+      try {
+        // Fetch the official password-login response once so the access token can be
+        // used in memory for GET/OPTIONS requests only. Never print or persist the token.
+        const upstream = await route.fetch();
+        loginResponseMeta = { status: upstream.status(), keys: [] };
+        try {
+          const data = await upstream.json();
+          loginResponseMeta.keys = data && typeof data === "object" ? Object.keys(data).slice(0, 20) : [];
+          if (upstream.status() === 200 && typeof data.access_token === "string") {
+            accessToken = data.access_token;
+          }
+        } catch {}
+        await route.fulfill({ response: upstream });
+      } catch {
+        await route.abort();
+      }
       return;
     }
 
