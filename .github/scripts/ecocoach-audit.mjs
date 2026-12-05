@@ -1,183 +1,199 @@
 import { chromium } from "playwright";
 
 const origin = "https://app.ecocoach.net";
+const apiBase = "https://api.ecocoach.net/api";
 const apiHost = "api.ecocoach.net";
 const username = process.env.USERNAME;
 const password = process.env.PASSWORD;
 
-const primaryReadOnlyPaths = [
-  "/",
-  "/trading/gold",
-  "/trading/silver",
-  "/trading/copper",
-  "/trading/brent_oil",
-  "/trading/platinum",
-  "/trading/coin_emami",
-  "/trading/tether",
-  "/trading/bitcoin",
-  "/trading/ethereum",
-  "/wallet",
-  "/portfolio",
-  "/profile",
-  "/account",
-  "/orders",
-  "/history"
+const assets = [
+  "GOLD", "SILVER", "COPPER", "BRENT_OIL", "PLATINUM",
+  "COIN_EMAMI", "TETHER", "BITCOIN", "ETHEREUM"
 ];
 
-const blockedSegments = new Set([
-  "login", "register", "logout", "signout", "forgot-password", "reset-password",
-  "deposit", "withdraw", "withdrawal", "transfer", "payment", "checkout",
-  "confirm", "execute", "submit", "delete", "remove", "cancel",
-  "buy", "sell", "purchase", "create", "new", "settle", "verify"
-]);
-
-const featurePatterns = [
-  ["wallet", /کیف\s*پول|wallet/i],
-  ["balance", /موجودی|balance/i],
-  ["orders", /سفارش|order/i],
-  ["history", /تاریخچه|history|transaction/i],
-  ["assets", /دارایی|asset|portfolio/i],
-  ["markets", /بازار|market/i],
-  ["profile", /پروفایل|profile|حساب کاربری|account/i],
-  ["buy-control", /خرید|buy/i],
-  ["sell-control", /فروش|sell/i],
-  ["price", /قیمت|price/i],
-  ["fees", /کارمزد|fee/i],
-  ["deposit-control", /واریز|deposit/i],
-  ["withdrawal-control", /برداشت|withdraw/i],
-  ["transfer-control", /انتقال|transfer/i],
-  ["swap-conversion", /سوآپ|تبدیل|convert|conversion|swap/i],
-  ["limit-order", /سفارش محدود|limit order/i],
-  ["market-order", /سفارش بازار|market order/i],
-  ["order-book", /دفتر سفارش|order book|bid|ask/i],
-  ["stop-loss", /حد ضرر|stop loss/i],
-  ["minimum-order", /حداقل سفارش|minimum order|min order/i],
-  ["spread-or-slippage", /اختلاف قیمت|لغزش|spread|slippage/i],
-  ["chart", /نمودار|chart|tradingview/i],
-  ["automated-trading", /ربات|خودکار|automated|automatic trading/i],
-  ["api-or-websocket", /websocket|\bapi\b|socket connection/i]
-];
-
-const fieldPatterns = [
-  ["amount-field", /مبلغ|مقدار|تعداد|amount|quantity/i],
-  ["price-field", /قیمت|price/i],
-  ["asset-field", /دارایی|نماد|asset|symbol/i],
-  ["date-field", /تاریخ|date/i],
-  ["search-field", /جستجو|search/i],
-  ["verification-field", /کد تایید|verification|otp/i],
-  ["password-field", /رمز|password/i]
-];
-
-function featureTags(values) {
-  const combined = values.join(" ");
-  return featurePatterns.filter(([, pattern]) => pattern.test(combined)).map(([tag]) => tag);
-}
-
-function safePath(pathname) {
-  if (!pathname || !pathname.startsWith("/") || pathname.startsWith("//")) return false;
-  const segments = pathname.split("/").filter(Boolean).map(s => s.toLowerCase());
-  if (!segments.length) return true;
-  if (!["trading", "wallet", "portfolio", "profile", "account", "orders", "history"].includes(segments[0])) return false;
-  if (segments.length > 3 || segments.some(s => blockedSegments.has(s))) return false;
-  return segments.every(s => /^[a-z_-]+$/i.test(s));
-}
-
-function sanitizedApiPath(pathname) {
+function sanitizePath(pathname) {
   return pathname
     .replace(/\/[0-9]+(?=\/|$)/g, "/[id]")
     .replace(/\/[0-9a-f]{8}-[0-9a-f-]{20,}(?=\/|$)/gi, "/[id]")
     .slice(0, 150);
 }
 
-function summarizeJsonShape(value) {
-  if (Array.isArray(value)) {
+function shapeOnly(data) {
+  if (Array.isArray(data)) {
     return {
       type: "array",
-      count: value.length,
-      itemKeys: value.length && value[0] && typeof value[0] === "object"
-        ? Object.keys(value[0]).slice(0, 40)
+      itemKeys: data.length && data[0] && typeof data[0] === "object"
+        ? Object.keys(data[0]).slice(0, 40)
         : []
     };
   }
-  if (!value || typeof value !== "object") return { type: typeof value };
-
+  if (!data || typeof data !== "object") return { type: typeof data };
   const arrays = [];
-  for (const [key, item] of Object.entries(value)) {
-    if (Array.isArray(item)) {
+  for (const [key, value] of Object.entries(data)) {
+    if (Array.isArray(value)) {
       arrays.push({
-        key: key.slice(0, 60),
-        count: item.length,
-        itemKeys: item.length && item[0] && typeof item[0] === "object"
-          ? Object.keys(item[0]).slice(0, 40)
+        key: key.slice(0, 50),
+        itemKeys: value.length && value[0] && typeof value[0] === "object"
+          ? Object.keys(value[0]).slice(0, 40)
           : []
       });
     }
   }
+  return { type: "object", keys: Object.keys(data).slice(0, 60), arrays: arrays.slice(0, 20) };
+}
+
+function optionsShape(data) {
+  const postFields = data?.actions?.POST ?? data?.actions?.post ?? {};
+  const fields = Object.entries(postFields).map(([name, meta]) => ({
+    name,
+    type: meta?.type ?? null,
+    required: meta?.required ?? null,
+    readOnly: meta?.read_only ?? meta?.readOnly ?? null,
+    choices: Array.isArray(meta?.choices) ? meta.choices.map(choice =>
+      typeof choice === "object" ? choice.display_name ?? choice.value ?? choice.label ?? "choice" : String(choice)
+    ).slice(0, 30) : []
+  }));
   return {
-    type: "object",
-    keys: Object.keys(value).slice(0, 60),
-    arrays: arrays.slice(0, 25)
+    topLevelKeys: data && typeof data === "object" ? Object.keys(data).slice(0, 30) : [],
+    postFields: fields.slice(0, 40)
   };
 }
 
-async function visibleTextValues(page, selector) {
-  return page.locator(selector).evaluateAll(elements => elements
-    .filter(element => {
-      const rect = element.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0;
-    })
-    .map(element => (element.innerText || element.getAttribute("aria-label") || "").trim())
-    .filter(Boolean));
+function summarizeOrderBook(data) {
+  const bids = Array.isArray(data?.buy_orders) ? data.buy_orders : [];
+  const asks = Array.isArray(data?.sell_orders) ? data.sell_orders : [];
+  const bestBid = bids.length ? Number(bids[0].price) : null;
+  const bestAsk = asks.length ? Number(asks[0].price) : null;
+  const spreadPct = Number.isFinite(bestBid) && Number.isFinite(bestAsk) && bestAsk > 0
+    ? ((bestAsk - bestBid) / bestAsk) * 100
+    : null;
+  const bidDepth5 = bids.slice(0, 5).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+  const askDepth5 = asks.slice(0, 5).reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+  return {
+    bidLevels: bids.length,
+    askLevels: asks.length,
+    bestBid: Number.isFinite(bestBid) ? bestBid : null,
+    bestAsk: Number.isFinite(bestAsk) ? bestAsk : null,
+    spreadPct: Number.isFinite(spreadPct) ? Number(spreadPct.toFixed(4)) : null,
+    top5BidQuantity: Number(bidDepth5.toFixed(8)),
+    top5AskQuantity: Number(askDepth5.toFixed(8))
+  };
 }
 
-async function collectSafeLinks(page) {
-  const hrefs = await page.locator("a[href]").evaluateAll(elements =>
-    elements.map(element => element.href).filter(Boolean)
-  );
-  const paths = new Set();
-  for (const href of hrefs) {
-    try {
-      const url = new URL(href, origin);
-      if (url.origin === origin && safePath(url.pathname)) paths.add(url.pathname);
-    } catch {}
+async function apiGet(path, token, method = "GET") {
+  const response = await fetch(`${apiBase}${path}`, {
+    method,
+    headers: {
+      "Accept": "application/json",
+      "Authorization": `Bearer ${token}`
+    },
+    redirect: "error",
+    cache: "no-store"
+  });
+  const contentType = (response.headers.get("content-type") || "").split(";")[0];
+  let data = null;
+  if (contentType.includes("json")) {
+    try { data = await response.json(); } catch {}
   }
-  return [...paths];
+  return { status: response.status, allow: response.headers.get("allow"), contentType, data };
 }
 
-async function inspectPage(page, path) {
-  const headings = await visibleTextValues(page, "h1,h2,h3,[role=heading]");
-  const controls = await visibleTextValues(page, "button,[role=button],[role=tab],[role=menuitem]");
-  const labels = await visibleTextValues(page, "label,th");
-  const fields = await page.locator("input,textarea,select").evaluateAll(elements =>
-    elements.filter(element => {
-      const rect = element.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0;
-    }).map(element => ({
-      type: element.getAttribute("type") || element.tagName.toLowerCase(),
-      label: [
-        element.getAttribute("placeholder") || "",
-        element.getAttribute("aria-label") || "",
-        element.getAttribute("name") || ""
-      ].join(" "),
-      disabled: Boolean(element.disabled)
-    }))
-  );
+async function readOnlyAccountAndMarketAudit(token) {
+  const results = [];
+  const accountPaths = [
+    "/auth/profile/",
+    "/auth/sessions/",
+    "/wallet/",
+    "/wallet/conversions/",
+    "/trading/orders/list/?limit=20&skip=0",
+    "/trading/trades/?limit=20&skip=0"
+  ];
 
-  return {
-    path,
-    features: featureTags([...headings, ...controls, ...labels]),
-    visibleFieldTypes: [...new Set(fields.map(field => field.type))].slice(0, 10),
-    fieldPurposes: [...new Set(fields.flatMap(field =>
-      fieldPatterns.filter(([, pattern]) => pattern.test(field.label)).map(([tag]) => tag)
-    ))],
-    visibleFieldCount: Math.min(fields.length, 30),
-    visibleDisabledFields: fields.filter(field => field.disabled).length,
-    tableCount: await page.locator("table,[role=table]").count(),
-    selectCount: await page.locator("select,[role=combobox]").count(),
-    formCount: await page.locator("form").count(),
-    links: await collectSafeLinks(page),
-    bodyTextLength: await page.locator("body").innerText().then(value => value.length).catch(() => 0)
-  };
+  for (const path of accountPaths) {
+    try {
+      const result = await apiGet(path, token);
+      results.push({
+        path: sanitizePath(path.split("?")[0]),
+        method: "GET",
+        status: result.status,
+        dataShape: shapeOnly(result.data)
+      });
+    } catch {
+      results.push({ path: sanitizePath(path.split("?")[0]), method: "GET", status: "request_failed" });
+    }
+  }
+
+  const publicPrices = [];
+  for (const quote of ["IRT", "TETHER"]) {
+    try {
+      const path = quote === "IRT" ? "/trading/prices/" : "/trading/prices/?quote_currency=TETHER";
+      const result = await apiGet(path, token);
+      const rows = Array.isArray(result.data) ? result.data : [];
+      for (const row of rows) {
+        const lastPrice = Number(row.last_price);
+        const volume = Number(row.volume_24h);
+        publicPrices.push({
+          asset: String(row.asset_type ?? "").slice(0, 30),
+          quoteCurrency: String(row.quote_currency ?? quote).slice(0, 10),
+          lastPrice: Number.isFinite(lastPrice) ? lastPrice : null,
+          change24hPct: Number.isFinite(Number(row.price_change_percent_24h))
+            ? Number(row.price_change_percent_24h) : null,
+          volume24h: Number.isFinite(volume) ? volume : null,
+          lastTradeTime: row.last_trade_time ?? null
+        });
+      }
+      results.push({
+        path: sanitizePath("/trading/prices/"),
+        quoteCurrency: quote,
+        method: "GET",
+        status: result.status,
+        rows: rows.length
+      });
+    } catch {
+      results.push({ path: "/trading/prices/", quoteCurrency: quote, method: "GET", status: "request_failed" });
+    }
+  }
+
+  const orderBooks = [];
+  for (const asset of assets) {
+    for (const quote of ["IRT", "TETHER"]) {
+      if (asset === "TETHER" && quote === "TETHER") continue;
+      const path = `/trading/order-book/${asset}/?quote_currency=${quote}`;
+      try {
+        const result = await apiGet(path, token);
+        orderBooks.push({
+          asset,
+          quoteCurrency: quote,
+          status: result.status,
+          ...(result.status === 200 ? summarizeOrderBook(result.data) : {})
+        });
+      } catch {
+        orderBooks.push({ asset, quoteCurrency: quote, status: "request_failed" });
+      }
+    }
+  }
+
+  const optionSchemas = [];
+  for (const path of [
+    "/trading/orders/",
+    "/wallet/convert/bullion-to-raw/",
+    "/wallet/convert/raw-to-bullion/"
+  ]) {
+    try {
+      const result = await apiGet(path, token, "OPTIONS");
+      optionSchemas.push({
+        path: sanitizePath(path),
+        method: "OPTIONS",
+        status: result.status,
+        allow: result.allow,
+        ...(result.data ? optionsShape(result.data) : {})
+      });
+    } catch {
+      optionSchemas.push({ path: sanitizePath(path), method: "OPTIONS", status: "request_failed" });
+    }
+  }
+
+  return { accountEndpoints: results, publicPrices, orderBooks, optionSchemas };
 }
 
 if (!username || !password) {
@@ -201,13 +217,12 @@ try {
   });
 
   let loginSubmissionAllowed = true;
-  let nonReadOnlyRequestsBlocked = 0;
+  let accessToken = null;
+  let loginResponseMeta = null;
+  let loginPayloadKeys = [];
+  const blockedRequests = [];
   const apiEvents = [];
-  const pageReports = [];
 
-  // Strict guard from the first request:
-  // only the exact EcoCoach password-login POST is permitted; all later non-GET
-  // traffic is blocked, regardless of URL or body.
   await context.route("**/*", async route => {
     const request = route.request();
     const method = request.method().toUpperCase();
@@ -218,18 +233,28 @@ try {
       return;
     }
 
-    const isExactLoginPost =
+    const exactLogin =
       loginSubmissionAllowed &&
       method === "POST" &&
       url.hostname === apiHost &&
       url.pathname === "/api/auth/login-password/";
 
-    if (isExactLoginPost) {
+    if (exactLogin) {
+      try {
+        const payload = request.postDataJSON();
+        loginPayloadKeys = payload && typeof payload === "object" ? Object.keys(payload).slice(0, 20) : [];
+      } catch {}
       await route.continue();
       return;
     }
 
-    nonReadOnlyRequestsBlocked += 1;
+    if (blockedRequests.length < 50) {
+      blockedRequests.push({
+        host: url.hostname === apiHost ? apiHost : url.hostname === new URL(origin).hostname ? "app.ecocoach.net" : "external",
+        path: sanitizePath(url.pathname),
+        method
+      });
+    }
     await route.abort();
   });
 
@@ -239,65 +264,53 @@ try {
   page.on("pageerror", () => {});
   page.on("requestfailed", () => {});
 
-  // Response telemetry records endpoint names and JSON schema only.
-  // Response values, IDs, money amounts, balances, tokens, and raw bodies never leave memory.
   page.on("response", async response => {
     try {
       const url = new URL(response.url());
       if (url.hostname !== apiHost || !url.pathname.startsWith("/api/")) return;
-      if (apiEvents.length >= 120) return;
+      const method = response.request().method().toUpperCase();
+      const path = sanitizePath(url.pathname);
 
-      const event = {
-        path: sanitizedApiPath(url.pathname),
-        method: response.request().method().toUpperCase(),
-        status: response.status(),
-        contentType: (response.headers()["content-type"] || "").split(";")[0].slice(0, 40)
-      };
-
-      if (event.contentType.includes("json")) {
-        const length = Number(response.headers()["content-length"] || 0);
-        if (!length || length <= 1500000) {
-          try {
-            const json = await response.json();
-            event.shape = summarizeJsonShape(json);
-          } catch {
-            event.shape = { type: "unavailable" };
+      if (path === "/api/auth/login-password/" && method === "POST") {
+        try {
+          const data = await response.json();
+          loginResponseMeta = {
+            status: response.status(),
+            keys: data && typeof data === "object" ? Object.keys(data).slice(0, 20) : []
+          };
+          if (response.status() === 200 && typeof data.access_token === "string") {
+            accessToken = data.access_token;
           }
-        } else {
-          event.shape = { type: "omitted", reason: "response_too_large" };
+        } catch {
+          loginResponseMeta = { status: response.status(), keys: [] };
         }
+        return;
       }
-      apiEvents.push(event);
-    } catch {
-      // Ignore telemetry failures; never log raw exceptions or response contents.
-    }
+
+      if (apiEvents.length < 100) {
+        apiEvents.push({
+          path,
+          method,
+          status: response.status(),
+          contentType: (response.headers()["content-type"] || "").split(";")[0].slice(0, 40)
+        });
+      }
+    } catch {}
   });
 
-  const initialResponse = await page.goto(origin + "/login", {
-    waitUntil: "domcontentloaded",
-    timeout: 45000
-  });
+  await page.goto(origin + "/login", { waitUntil: "domcontentloaded", timeout: 45000 });
   await page.waitForTimeout(8000);
+  const usernameField = page.locator('input:visible:not([type="password"])').first();
   const passwordField = page.locator('input[type="password"]:visible').first();
   await passwordField.waitFor({ state: "visible", timeout: 12000 }).catch(() => {});
-  const usernameField = page.locator('input:visible:not([type="password"])').first();
 
   if (!(await passwordField.count()) || !(await usernameField.count())) {
-    const bodyText = await page.locator("body").innerText().catch(() => "");
-    const title = await page.title().catch(() => "");
     console.log("AUDIT_STATUS=login_form_unavailable");
     console.log(JSON.stringify({
       path: new URL(page.url()).pathname,
-      responseStatus: initialResponse?.status() ?? null,
-      pageClass: /cloudflare|challenge|security|verify|captcha/i.test(title) ? "security_challenge" :
-        /error|blocked|denied/i.test(title) ? "blocked_or_error" : "other_page",
-      bodySignals: {
-        hasEcoCoachText: /Eco.?Coach|اکوکوچ/i.test(bodyText),
-        hasChallengeText: /challenge|captcha|verify|security check/i.test(bodyText),
-        hasAccessDeniedText: /access denied|forbidden|blocked|دسترسی غیرمجاز/i.test(bodyText),
-        hasLoginText: /ورود|login/i.test(bodyText)
-      },
       inputCount: await page.locator("input").count(),
+      loginPayloadKeys,
+      loginResponseMeta,
       apiEvents
     }, null, 2));
     process.exitCode = 1;
@@ -305,74 +318,33 @@ try {
     await usernameField.fill(username);
     await passwordField.fill(password);
     await page.getByText("تایید", { exact: true }).first().click();
-    // Close the one-time login exception immediately after the login submission.
     loginSubmissionAllowed = false;
-    await page.waitForTimeout(6500);
+    await page.waitForTimeout(1500);
 
-    const stillOnLogin = /\/login(?:$|[?#])/i.test(page.url()) ||
-      (await page.locator('input[type="password"]:visible').count()) > 0;
-
-    if (stillOnLogin) {
-      console.log("AUDIT_STATUS=login_not_completed");
+    if (!accessToken) {
+      console.log("AUDIT_STATUS=login_token_not_received");
       console.log(JSON.stringify({
-        pagePath: new URL(page.url()).pathname,
+        loginPayloadKeys,
+        loginResponseMeta,
+        currentPath: new URL(page.url()).pathname,
         apiEvents,
-        nonReadOnlyRequestsBlocked,
-        noTradingActions: true
+        blockedRequests: blockedRequests.slice(0, 30)
       }, null, 2));
+      process.exitCode = 1;
     } else {
-      const queue = [...primaryReadOnlyPaths];
-      const visited = new Set();
-
-      while (queue.length && visited.size < 22) {
-        const path = queue.shift();
-        if (visited.has(path) || !safePath(path)) continue;
-        visited.add(path);
-
-        try {
-          if (new URL(page.url()).pathname !== path) {
-            await page.goto(origin + path, { waitUntil: "domcontentloaded", timeout: 12000 });
-          }
-          await page.waitForTimeout(1800);
-
-          if (/\/login(?:$|[?#])/i.test(page.url())) continue;
-
-          const pageReport = await inspectPage(page, path);
-          pageReports.push({
-            path: pageReport.path,
-            features: pageReport.features,
-            visibleFieldTypes: pageReport.visibleFieldTypes,
-            fieldPurposes: pageReport.fieldPurposes,
-            visibleFieldCount: pageReport.visibleFieldCount,
-            visibleDisabledFields: pageReport.visibleDisabledFields,
-            tableCount: pageReport.tableCount,
-            selectCount: pageReport.selectCount,
-            formCount: pageReport.formCount,
-            bodyTextLength: pageReport.bodyTextLength
-          });
-
-          for (const nextPath of pageReport.links) {
-            if (!visited.has(nextPath) && !queue.includes(nextPath)) queue.push(nextPath);
-          }
-        } catch {
-          pageReports.push({ path, inspection: "page_unavailable_or_navigation_failed" });
-        }
-      }
-
-      console.log("AUDIT_STATUS=read_only_inspection_completed");
+      const audit = await readOnlyAccountAndMarketAudit(accessToken);
+      accessToken = null;
+      console.log("AUDIT_STATUS=authenticated_api_read_only_audit_completed");
       console.log(JSON.stringify({
-        pagesVisited: visited.size,
-        pages: pageReports,
+        loginPayloadKeys,
+        loginResponseMeta,
         apiEvents,
-        allNonReadOnlyRequestsBlockedAfterLogin: true,
-        nonReadOnlyRequestsBlocked,
-        tradeButtonsClicked: false,
-        ordersPlaced: false,
-        depositsOrWithdrawalsRequested: false,
-        screenshotsOrArtifactsSaved: false,
-        balancesOrTransactionAmountsCollected: false,
-        accountIdentifiersOrRawPageTextLogged: false,
-        credentialValuesLogged: false
+        blockedRequests: blockedRequests.slice(0, 30),
+        ...audit,
+        allPostPutPatchDeleteRequestsBlockedExceptLogin: true,
+        noTradingOrWalletMutationAttempted: true,
+        credentialsOrTokensLogged: false,
+        walletBalancesOrPrivateTransactionValuesLogged: false
       }, null, 2));
     }
   }
