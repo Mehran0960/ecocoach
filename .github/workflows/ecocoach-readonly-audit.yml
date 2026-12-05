@@ -1,6 +1,11 @@
 name: EcoCoach read-only audit
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/scripts/ecocoach-audit.mjs'
   workflow_dispatch:
   push:
     branches:
