@@ -26,6 +26,9 @@ jobs:
       - name: Validate audit script syntax
         run: node --check .github/scripts/ecocoach-audit.mjs
 
+      - name: Run offline tests
+        run: node --test tests/*.test.mjs
+
       - name: Install Playwright
         run: |
           npm init -y
