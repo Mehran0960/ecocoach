@@ -2,11 +2,6 @@ name: EcoCoach read-only audit
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - '.github/audit-trigger.txt'
 
 permissions:
   contents: read
