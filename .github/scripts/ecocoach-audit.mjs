@@ -82,7 +82,7 @@ async function inspectCurrentPage(path) {
   );
 
   return {
-    path: safePathForReport(path),
+    path,
     headings: unique(headings),
     controls: unique(controls),
     labels: unique(labels),
@@ -93,7 +93,7 @@ async function inspectCurrentPage(path) {
       ariaLabel: redact(f.ariaLabel),
       disabled: f.disabled
     })),
-    links: links.slice(0, 40).map((link) => ({ path: safePathForReport(link.path) }))
+    links: links.slice(0, 40).map((link) => link.path)
   };
 }
 
@@ -147,9 +147,14 @@ try {
     }
 
     console.log("READ_ONLY_AUDIT_REPORT_BEGIN");
+    const safeReport = report.map((item) => ({
+      ...item,
+      path: safePathForReport(item.path),
+      links: (item.links || []).map(safePathForReport)
+    }));
     console.log(JSON.stringify({
-      pagesInspected: report.length,
-      pages: report
+      pagesInspected: safeReport.length,
+      pages: safeReport
     }, null, 2));
     console.log("READ_ONLY_AUDIT_REPORT_END");
     console.log("PRIVACY=No balances, account identifiers, transaction amounts, input values, cookies, tokens, screenshots, or credentials were collected or printed.");
