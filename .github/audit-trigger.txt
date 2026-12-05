@@ -1,0 +1,1 @@
+One-time read-only audit trigger. No account data or credentials.
