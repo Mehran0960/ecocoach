@@ -5,7 +5,7 @@ on:
     branches:
       - main
     paths:
-      - '.github/scripts/ecocoach-audit.mjs'
+      - '.github/audit-trigger.txt'
   workflow_dispatch:
 
 permissions:
