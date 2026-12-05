@@ -1,11 +1,6 @@
 name: EcoCoach read-only audit
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - '.github/audit-trigger.txt'
   workflow_dispatch:
 
 permissions:
@@ -13,7 +8,7 @@ permissions:
 
 concurrency:
   group: ecocoach-readonly-audit
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   inspect:
