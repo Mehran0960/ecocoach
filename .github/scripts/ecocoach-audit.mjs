@@ -32,7 +32,27 @@ const featurePatterns = [
   ["fees", /کارمزد|fee/i],
   ["deposit-control", /واریز|deposit/i],
   ["withdrawal-control", /برداشت|withdraw/i],
-  ["transfer-control", /انتقال|transfer/i]
+  ["transfer-control", /انتقال|transfer/i],
+  ["swap-conversion", /سوآپ|تبدیل|convert|conversion|swap/i],
+  ["limit-order", /سفارش محدود|limit order/i],
+  ["market-order", /سفارش بازار|market order/i],
+  ["order-book", /دفتر سفارش|order book|bid|ask/i],
+  ["stop-loss", /حد ضرر|stop loss/i],
+  ["minimum-order", /حداقل سفارش|minimum order|min order/i],
+  ["spread-or-slippage", /اختلاف قیمت|لغزش|spread|slippage/i],
+  ["chart", /نمودار|chart|tradingview/i],
+  ["automated-trading", /ربات|خودکار|automated|automatic trading/i],
+  ["api-or-websocket", /websocket|\bapi\b|socket connection/i]
+];
+
+const fieldPatterns = [
+  ["amount-field", /مبلغ|مقدار|تعداد|amount|quantity/i],
+  ["price-field", /قیمت|price/i],
+  ["asset-field", /دارایی|نماد|asset|symbol/i],
+  ["date-field", /تاریخ|date/i],
+  ["search-field", /جستجو|search/i],
+  ["verification-field", /کد تایید|verification|otp/i],
+  ["password-field", /رمز|password/i]
 ];
 
 function featureTags(values) {
@@ -104,9 +124,14 @@ async function inspectPage(page, path) {
     path,
     features: featureTags([...headings, ...controls, ...labels]),
     visibleFieldTypes: [...new Set(fields.map(field => field.type))].slice(0, 10),
+    fieldPurposes: [...new Set(fields.flatMap(field =>
+      fieldPatterns.filter(([, pattern]) => pattern.test(field.label)).map(([tag]) => tag)
+    ))],
     visibleFieldCount: Math.min(fields.length, 30),
-    visibleFieldsWithPlaceholder: fields.filter(field => field.hasPlaceholder).length,
     visibleDisabledFields: fields.filter(field => field.disabled).length,
+    tableCount: await page.locator("table,[role=table]").count(),
+    selectCount: await page.locator("select,[role=combobox]").count(),
+    formCount: await page.locator("form").count(),
     links: await collectSafeLinks(page)
   };
 }
@@ -191,9 +216,12 @@ try {
             path: pageReport.path,
             features: pageReport.features,
             visibleFieldTypes: pageReport.visibleFieldTypes,
+            fieldPurposes: pageReport.fieldPurposes,
             visibleFieldCount: pageReport.visibleFieldCount,
-            visibleFieldsWithPlaceholder: pageReport.visibleFieldsWithPlaceholder,
-            visibleDisabledFields: pageReport.visibleDisabledFields
+            visibleDisabledFields: pageReport.visibleDisabledFields,
+            tableCount: pageReport.tableCount,
+            selectCount: pageReport.selectCount,
+            formCount: pageReport.formCount
           });
 
           for (const nextPath of pageReport.links) {
