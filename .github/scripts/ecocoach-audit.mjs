@@ -115,7 +115,11 @@ async function inspectPage(page, path) {
       return rect.width > 0 && rect.height > 0;
     }).map(element => ({
       type: element.getAttribute("type") || element.tagName.toLowerCase(),
-      hasPlaceholder: Boolean(element.getAttribute("placeholder")),
+      label: [
+        element.getAttribute("placeholder") || "",
+        element.getAttribute("aria-label") || "",
+        element.getAttribute("name") || ""
+      ].join(" "),
       disabled: Boolean(element.disabled)
     }))
   );
@@ -160,6 +164,10 @@ try {
   page.on("requestfailed", () => {});
 
   await page.goto(origin + "/login", { waitUntil: "domcontentloaded", timeout: 45000 });
+  // Allow the client-rendered login form to hydrate before inspecting it.
+  await page.waitForTimeout(6000);
+  await page.locator('input[type="password"]').first()
+    .waitFor({ state: "visible", timeout: 12000 }).catch(() => {});
 
   const passwordField = page.locator('input[type="password"]:visible').first();
   const usernameField = page.locator('input:visible:not([type="password"])').first();
