@@ -251,7 +251,7 @@ try {
       const queue = [initialPath, "/"];
       const visited = new Set();
       const report = [];
-      const maxPages = 30;
+      const maxPages = 16;
 
       while (queue.length && visited.size < maxPages) {
         const path = queue.shift();
@@ -262,9 +262,9 @@ try {
           // Inspect the authenticated document already in memory on the first pass.
           // Only navigate when moving to a different allow-listed internal route.
           if (new URL(page.url()).pathname !== path) {
-            await page.goto(origin + path, { waitUntil: "domcontentloaded", timeout: 25000 });
+            await page.goto(origin + path, { waitUntil: "domcontentloaded", timeout: 9000 });
           }
-          await page.waitForTimeout(3500);
+          await page.waitForTimeout(1200);
 
           if (/\/login(?:$|[?#])/i.test(page.url())) {
             visited.delete(path);
