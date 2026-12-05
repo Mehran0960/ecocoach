@@ -1,1 +1,0 @@
-One-time trigger for the EcoCoach read-only audit workflow. No credentials or account data are stored here.
