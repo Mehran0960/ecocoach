@@ -17,6 +17,8 @@
 ## اسناد
 
 - [گزارش امکان‌سنجی اولیه](docs/FEASIBILITY_AUDIT.md)
+- [مدل محاسبه کارمزد و سربه‌سر](src/fee-model.mjs) — کاملاً آفلاین
+- آزمون‌ها: `node --test tests/fee-model.test.mjs` — ۶ آزمون موفق
 
 ## خط قرمزهای ایمنی
 
